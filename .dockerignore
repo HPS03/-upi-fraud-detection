@@ -1,0 +1,10 @@
+**/target
+**/node_modules
+**/dist
+**/__pycache__
+**/.pytest_cache
+**/.venv
+.git
+data
+docs
+load-test/results

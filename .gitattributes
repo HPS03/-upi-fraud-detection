@@ -1,0 +1,8 @@
+# Shell scripts run inside Linux containers: a Windows CRLF checkout breaks them
+# ("bash\r: not found"). Force LF for everything that runs in Linux.
+*.sh   text eol=lf
+*.lua  text eol=lf
+*.sql  text eol=lf
+*.yml  text eol=lf
+*.conf text eol=lf
+Dockerfile text eol=lf
