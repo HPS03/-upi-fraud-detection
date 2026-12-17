@@ -33,6 +33,14 @@ mvn spring-boot:run
 
 Flyway creates six tables and loads seven fraud rule configurations. Hibernate validates the schema at startup. The service does not consume or score payments yet.
 
+## Kafka and Redis setup
+
+For local development, start Kafka and Redis alongside PostgreSQL. The detector defaults to Kafka on `localhost:29092` and Redis on `localhost:6379`. Override these with `KAFKA_BOOTSTRAP_SERVERS`, `REDIS_HOST` and `REDIS_PORT`. Set `CREATE_TOPICS=true` before starting the service to create the transaction, alert and dead-letter topics on a local broker.
+
+The Redis window store tracks payment frequency, distinct payers, collect requests and repeated amounts near a limit. A Lua script checks transaction IDs so retries do not inflate counts. The Kafka listener will be connected when the scoring pipeline is available.
+
+Run `mvn test` from `fraud-detector/` to check the window-based rules and money calculations without starting the infrastructure.
+
 ## Local data and credentials
 
 Keep credentials in a local `.env` file and datasets under `data/`. Do not commit either to this public repository.
