@@ -20,7 +20,18 @@ python -m simulator.main --dry-run --max-txns 5
 python -m pytest -q
 ```
 
-The detection service, machine learning model and dashboard will follow in later commits.
+## Start the database layer
+
+The [Spring Boot service](fraud-detector/) uses Java 21, Maven and PostgreSQL. Create an empty database named `upifraud` owned by a local role named `upifraud`. Set `POSTGRES_PASSWORD` in your shell to that role's password. You can override the defaults with `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB` and `POSTGRES_USER`.
+
+From the repository root, run the following commands.
+
+```bash
+cd fraud-detector
+mvn spring-boot:run
+```
+
+Flyway creates six tables and loads seven fraud rule configurations. Hibernate validates the schema at startup. The service does not consume or score payments yet.
 
 ## Local data and credentials
 

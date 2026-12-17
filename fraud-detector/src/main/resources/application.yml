@@ -1,0 +1,42 @@
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful            # finish in-flight requests on SIGTERM (docker stop)
+
+spring:
+  application:
+    name: fraud-detector
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:upifraud}
+    username: ${POSTGRES_USER:upifraud}
+    password: ${POSTGRES_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:20}
+      connection-timeout: 5000
+
+  jpa:
+    # Off: lazy loading during JSON rendering hides N+1 queries and holds DB
+    # connections for the whole request. Services must fetch what they need.
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate        # Flyway creates the schema; Hibernate only checks it matches
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true           # /actuator/health/liveness and /readiness
