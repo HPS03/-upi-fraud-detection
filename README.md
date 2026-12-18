@@ -39,7 +39,13 @@ For local development, start Kafka and Redis alongside PostgreSQL. The detector 
 
 The Redis window store tracks payment frequency, distinct payers, collect requests and repeated amounts near a limit. A Lua script checks transaction IDs so retries do not inflate counts. The Kafka listener will be connected when the scoring pipeline is available.
 
-Run `mvn test` from `fraud-detector/` to check the window-based rules and money calculations without starting the infrastructure.
+## Fraud rules
+
+The [rule engine](fraud-detector/src/main/java/com/upifraud/detector/rules/) evaluates all enabled rules and returns each match with its reason. It checks for rapid payments, large payments from new devices, impossible travel, many senders paying one account, unusual overnight spending, repeated amounts just below a limit and excessive collect requests.
+
+The detector refreshes its settings from PostgreSQL every 15 seconds by default. Each evaluation uses one snapshot of the settings. If one rule throws an exception, the engine logs the failure and continues checking the others.
+
+Run `mvn test` from `fraud-detector/` to check the seven rules, rule engine and money calculations without starting Kafka, Redis or PostgreSQL.
 
 ## Local data and credentials
 
