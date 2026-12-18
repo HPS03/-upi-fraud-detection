@@ -1,3 +1,8 @@
+# Every environment-specific value is an ${ENV_VAR:default} placeholder.
+# The defaults suit running the jar on a laptop against `docker compose up` infra;
+# docker-compose.yml overrides them with in-network hostnames.
+# (12-factor: the same artifact runs everywhere, only config changes.)
+
 server:
   port: ${SERVER_PORT:8080}
   shutdown: graceful            # finish in-flight requests on SIGTERM (docker stop)
@@ -97,6 +102,27 @@ detection:
     dead-letter: upi-transactions.DLT
     create: ${CREATE_TOPICS:false}
 
+security:
+  jwt:
+    # HS256 signing key, >= 32 bytes. Set JWT_SECRET before starting the service.
+    secret: ${JWT_SECRET}
+    ttl: 8h
+  allowed-origins: ${ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      mlService:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 20
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50           # open when >= 50% of the last 20 calls failed...
+        slow-call-duration-threshold: 400ms
+        slow-call-rate-threshold: 80         # ...or >= 80% were slower than 400 ms
+        wait-duration-in-open-state: 10s     # then stop calling for 10 s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+
 management:
   endpoints:
     web:
@@ -106,3 +132,13 @@ management:
     health:
       probes:
         enabled: true           # /actuator/health/liveness and /readiness
+      show-details: when-authorized
+  health:
+    # An open ML circuit must NOT make the detector "unhealthy" (and get it
+    # restarted): rules-only mode is a supported degraded state. Its state is
+    # exported as the resilience4j_circuitbreaker_state metric instead.
+    circuitbreakers:
+      enabled: false
+  metrics:
+    tags:
+      application: ${spring.application.name}

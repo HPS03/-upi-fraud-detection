@@ -2,12 +2,12 @@
 
 This project simulates UPI payments and flags suspicious transactions for analyst review. It uses synthetic data and does not connect to a live payment network.
 
-## Planned processing flow
+## Processing flow
 
 1. A Python simulator publishes transactions to Kafka.
 2. A Spring Boot service checks recent activity in Redis and applies fraud rules.
 3. A FastAPI service scores unusual behaviour using an Isolation Forest model.
-4. The detector stores alerts in PostgreSQL and sends them to a React dashboard over WebSocket.
+4. The detector stores alerts in PostgreSQL and publishes them to Kafka and the WebSocket topic `/topic/alerts`. The React dashboard is planned for the next stage.
 
 ## Try the transaction simulator
 
@@ -20,9 +20,13 @@ python -m simulator.main --dry-run --max-txns 5
 python -m pytest -q
 ```
 
-## Start the database layer
+## Start the detector
 
 The [Spring Boot service](fraud-detector/) uses Java 21, Maven and PostgreSQL. Create an empty database named `upifraud` owned by a local role named `upifraud`. Set `POSTGRES_PASSWORD` in your shell to that role's password. You can override the defaults with `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB` and `POSTGRES_USER`.
+
+Start Kafka and Redis as described below. Set `JWT_SECRET` to a randomly generated secret of at least 32 bytes. The application has no default signing key. To run with rules alone, set `ML_ENABLED=false`. Otherwise start the FastAPI service first.
+
+For an isolated local demo, set `SPRING_PROFILES_ACTIVE=demo` before starting the detector against a disposable database. This loads the [demo accounts](fraud-detector/src/main/resources/db/demo/V3__seed_analyst_users.sql). Use a separate database for any other environment. Turning off the profile does not remove accounts already created.
 
 From the repository root, run the following commands.
 
@@ -31,13 +35,25 @@ cd fraud-detector
 mvn spring-boot:run
 ```
 
-Flyway creates six tables and loads seven fraud rule configurations. Hibernate validates the schema at startup. The service does not consume or score payments yet.
+Flyway creates six tables and loads seven fraud rule configurations. Hibernate validates the schema at startup. Check `GET /actuator/health` on port 8080. Run `mvn test` for unit tests or `mvn verify` with Docker running for the Testcontainers integration suite.
 
 ## Kafka and Redis setup
 
 For local development, start Kafka and Redis alongside PostgreSQL. The detector defaults to Kafka on `localhost:29092` and Redis on `localhost:6379`. Override these with `KAFKA_BOOTSTRAP_SERVERS`, `REDIS_HOST` and `REDIS_PORT`. Set `CREATE_TOPICS=true` before starting the service to create the transaction, alert and dead-letter topics on a local broker.
 
-The Redis window store tracks payment frequency, distinct payers, collect requests and repeated amounts near a limit. A Lua script checks transaction IDs so retries do not inflate counts. The Kafka listener will be connected when the scoring pipeline is available.
+The Redis window store tracks payment frequency, distinct payers, collect requests and repeated amounts near a limit. A Lua script checks transaction IDs so retries do not inflate counts. The Kafka listener consumes batches from `upi-transactions`. It sends invalid records to `upi-transactions.DLT` and publishes new alerts to `fraud-alerts`.
+
+## Analyst API
+
+Send a JSON object containing `username` and `password` to `POST /api/auth/login`. Use the returned JWT as a bearer token for subsequent requests.
+
+| Request | Purpose |
+| --- | --- |
+| `GET /api/alerts` | Browse alerts |
+| `GET /api/alerts/{id}` | Inspect an alert and its reasons |
+| `POST /api/alerts/{id}/action` | Record an analyst decision |
+| `GET /api/stats/overview` | Review transaction and alert counts |
+| `GET /api/admin/rules` | Inspect rule settings as an administrator |
 
 ## Fraud rules
 
@@ -58,7 +74,7 @@ docker build -f ml-service/Dockerfile -t upi-ml .
 docker run --rm -p 127.0.0.1:8000:8000 upi-ml
 ```
 
-Check [model readiness](http://localhost:8000/health) for `model_loaded: true`, then try a request in the [interactive API docs](http://localhost:8000/docs). The service runs independently until the Spring Boot scoring pipeline is connected.
+Check [model readiness](http://localhost:8000/health) for `model_loaded: true`, then try a request in the [interactive API docs](http://localhost:8000/docs). The detector calls the batch scoring endpoint at `ML_SERVICE_URL` (default `http://localhost:8000`) and falls back to rules if scoring is unavailable.
 
 ## Local data and credentials
 
