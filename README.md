@@ -47,6 +47,19 @@ The detector refreshes its settings from PostgreSQL every 15 seconds by default.
 
 Run `mvn test` from `fraud-detector/` to check the seven rules, rule engine and money calculations without starting Kafka, Redis or PostgreSQL.
 
+## Try anomaly scoring
+
+The [FastAPI service](ml-service/) trains an Isolation Forest on normal simulated payments. It scores individual transactions at `POST /score` and batches at `POST /score/batch`. Higher scores indicate more unusual behaviour. The score is not a probability of fraud.
+
+From the repository root, build and run the service locally with Docker. The build trains the model, so it can take a few minutes.
+
+```bash
+docker build -f ml-service/Dockerfile -t upi-ml .
+docker run --rm -p 127.0.0.1:8000:8000 upi-ml
+```
+
+Check [model readiness](http://localhost:8000/health) for `model_loaded: true`, then try a request in the [interactive API docs](http://localhost:8000/docs). The service runs independently until the Spring Boot scoring pipeline is connected.
+
 ## Local data and credentials
 
 Keep credentials in a local `.env` file and datasets under `data/`. Do not commit either to this public repository.

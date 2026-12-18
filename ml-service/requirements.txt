@@ -1,0 +1,8 @@
+fastapi==0.115.12
+uvicorn[standard]==0.34.2
+scikit-learn==1.6.1
+numpy==2.2.5
+joblib==1.4.2
+prometheus-client==0.21.1
+# Training only: the simulator generates the normal traffic the model learns from.
+Faker==37.1.0

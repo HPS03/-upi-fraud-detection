@@ -1,0 +1,33 @@
+{
+  "_comment": "Shared by ml-service/tests/test_features.py and fraud-detector FeatureExtractorParityTest. Both implementations must produce `expected` from `txn` + `context`.",
+  "cases": [
+    {
+      "name": "regular payment, known device, near home",
+      "txn": {"txnType": "PAY", "amount": 500.0, "timestamp": "2026-10-21T06:30:00Z", "latitude": 19.08, "longitude": 72.88},
+      "context": {"prevTxnCount": 4, "prevAmountSum": 1000.0, "prevAmountSumSq": 300000.0, "lastLatitude": 19.076, "lastLongitude": 72.8777,
+                  "knownDeviceCount": 1, "deviceKnown": true, "txnCountHistoryWindow": 2, "payeeFanInCount": 3},
+      "expected": {"amount_zscore": 2.236068, "hour_of_day": 12, "txn_count_10m": 2, "is_new_device": 0, "distance_from_last_km": 0.50621, "payee_fanin_10m": 3}
+    },
+    {
+      "name": "night, new device, far away",
+      "txn": {"txnType": "PAY", "amount": 45000.0, "timestamp": "2026-10-20T21:42:00Z", "latitude": 28.6139, "longitude": 77.209},
+      "context": {"prevTxnCount": 10, "prevAmountSum": 5000.0, "prevAmountSumSq": 2500000.0, "lastLatitude": 19.076, "lastLongitude": 72.8777,
+                  "knownDeviceCount": 2, "deviceKnown": false, "txnCountHistoryWindow": 1, "payeeFanInCount": 1},
+      "expected": {"amount_zscore": 50.0, "hour_of_day": 3, "txn_count_10m": 1, "is_new_device": 1, "distance_from_last_km": 1148.0949, "payee_fanin_10m": 1}
+    },
+    {
+      "name": "no history yet",
+      "txn": {"txnType": "PAY", "amount": 9999.0, "timestamp": "2026-10-21T10:00:00Z", "latitude": 12.97, "longitude": 77.59},
+      "context": {"prevTxnCount": 1, "prevAmountSum": 200.0, "prevAmountSumSq": 40000.0, "lastLatitude": null, "lastLongitude": null,
+                  "knownDeviceCount": 0, "deviceKnown": false, "txnCountHistoryWindow": 1, "payeeFanInCount": 12},
+      "expected": {"amount_zscore": 0.0, "hour_of_day": 15, "txn_count_10m": 1, "is_new_device": 0, "distance_from_last_km": 0.0, "payee_fanin_10m": 12}
+    },
+    {
+      "name": "COLLECT ignores requester device and location",
+      "txn": {"txnType": "COLLECT", "amount": 999.0, "timestamp": "2026-10-21T06:30:00Z", "latitude": 28.6139, "longitude": 77.209},
+      "context": {"prevTxnCount": 5, "prevAmountSum": 2500.0, "prevAmountSumSq": 1250000.0, "lastLatitude": 19.076, "lastLongitude": 72.8777,
+                  "knownDeviceCount": 1, "deviceKnown": false, "txnCountHistoryWindow": 0, "payeeFanInCount": 0},
+      "expected": {"amount_zscore": 9.98, "hour_of_day": 12, "txn_count_10m": 0, "is_new_device": 0, "distance_from_last_km": 0.0, "payee_fanin_10m": 0}
+    }
+  ]
+}

@@ -32,3 +32,7 @@ dist/
 data/*
 !data/.gitkeep
 *.tsbuildinfo
+
+# Local Isolation Forest artifacts
+/ml-service/models/*
+!/ml-service/models/.gitkeep
