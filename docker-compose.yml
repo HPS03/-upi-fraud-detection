@@ -1,0 +1,245 @@
+# =============================================================================
+# UPI Fraud Detection: the full local stack.
+#
+#   docker compose up -d --build                     # everything
+#   docker compose --profile debug up -d kafka-ui    # optional Kafka web UI
+#
+# Startup order is enforced with healthchecks plus
+# `depends_on: condition: service_healthy`. A plain `depends_on` only waits
+# for the container to START, not for Postgres/Kafka to accept connections.
+#
+# First run python scripts/init_env.py to generate local secrets.
+# =============================================================================
+
+name: upi-fraud
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # Infrastructure
+  # ---------------------------------------------------------------------------
+
+  # Kafka in KRaft mode: one node acts as both broker and controller, so no
+  # Zookeeper. Kafka 4.0 removed Zookeeper entirely.
+  kafka:
+    image: apache/kafka:3.9.1
+    <<: *restart
+    hostname: kafka
+    ports:
+      - "127.0.0.1:${KAFKA_EXTERNAL_PORT:-29092}:29092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:-MkU3OEVBNTcwNTJENDM2Qk}
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      # Two client listeners:
+      #   PLAINTEXT kafka:9092     -> containers on the compose network
+      #   EXTERNAL  localhost:29092 -> tools on the host (e.g. the simulator run from an IDE)
+      # Kafka hands clients the ADVERTISED address, so each audience needs one it can resolve.
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:${KAFKA_EXTERNAL_PORT:-29092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      # Single node, so internal topics cannot be replicated.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Topics are created explicitly by kafka-init with the right partition counts.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+
+  # One-shot job: creates topics, then exits 0.
+  kafka-init:
+    image: apache/kafka:3.9.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      TXN_TOPIC_PARTITIONS: ${TXN_TOPIC_PARTITIONS:-6}
+    volumes:
+      - ./infra/kafka/create-topics.sh:/create-topics.sh:ro
+    entrypoint: ["/bin/bash", "/create-topics.sh"]
+    restart: "no"
+
+  postgres:
+    image: postgres:16-alpine
+    <<: *restart
+    ports:
+      - "127.0.0.1:${POSTGRES_EXTERNAL_PORT:-5432}:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-upifraud}
+      POSTGRES_USER: ${POSTGRES_USER:-upifraud}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # Redis holds only short-lived sliding-window state (velocity counters,
+  # fan-in sets, last location). Every key has a TTL, so persistence is off:
+  # after a restart we lose a few minutes of window context, not data.
+  # volatile-ttl: under memory pressure, evict the keys closest to expiry first.
+  redis:
+    image: redis:7.4-alpine
+    <<: *restart
+    ports:
+      - "127.0.0.1:${REDIS_EXTERNAL_PORT:-6379}:6379"
+    command: >
+      redis-server
+      --save ""
+      --appendonly no
+      --maxmemory ${REDIS_MAXMEMORY:-256mb}
+      --maxmemory-policy volatile-ttl
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # ---------------------------------------------------------------------------
+  # Application services
+  # ---------------------------------------------------------------------------
+
+  ml-service:
+    build:
+      context: .                       # repo root: training imports the simulator
+      dockerfile: ml-service/Dockerfile
+    <<: *restart
+    ports:
+      - "127.0.0.1:${ML_SERVICE_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  fraud-detector:
+    build: ./fraud-detector
+    <<: *restart
+    ports:
+      - "127.0.0.1:${DETECTOR_PORT:-8080}:8080"
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-upifraud}
+      POSTGRES_USER: ${POSTGRES_USER:-upifraud}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      ML_SERVICE_URL: http://ml-service:8000
+      ALERT_THRESHOLD: ${ALERT_THRESHOLD:-40}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-default}
+      ALLOWED_ORIGINS: http://localhost:${DASHBOARD_PORT:-3000},http://localhost:5173
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      JAVA_OPTS: ${DETECTOR_JAVA_OPTS:--XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      # Not ml-service: the detector must start and keep scoring on rules
+      # alone when ML is down (circuit breaker, Phase 4).
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness | grep -q UP"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  txn-simulator:
+    build: ./txn-simulator
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC: upi-transactions
+      SIM_TPS: ${SIM_TPS:-50}
+      SIM_FRAUD_RATE: ${SIM_FRAUD_RATE:-0.02}
+      SIM_USERS: ${SIM_USERS:-5000}
+      SIM_SEED: ${SIM_SEED:-42}
+      SIM_MODE: ${SIM_MODE:-synthetic}
+      SIM_PAYSIM_PATH: /data/paysim.csv
+    volumes:
+      - ./data:/data:ro      # optional PaySim CSV for --mode paysim
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      fraud-detector:
+        condition: service_healthy
+    restart: unless-stopped
+
+  analyst-dashboard:
+    build: ./analyst-dashboard
+    <<: *restart
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-3000}:80"
+    depends_on:
+      fraud-detector:
+        condition: service_healthy   # nginx resolves the upstream host at startup
+
+  # ---------------------------------------------------------------------------
+  # Observability
+  # ---------------------------------------------------------------------------
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    <<: *restart
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    <<: *restart
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+  # Optional: browse topics and messages at http://localhost:8090
+  kafka-ui:
+    image: kafbat/kafka-ui:v1.2.0
+    profiles: ["debug"]
+    ports:
+      - "127.0.0.1:${KAFKA_UI_PORT:-8090}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+volumes:
+  kafka-data:
+  postgres-data:
+  prometheus-data:
+  grafana-data:

@@ -36,3 +36,7 @@ data/*
 # Local Isolation Forest artifacts
 /ml-service/models/*
 !/ml-service/models/.gitkeep
+
+# Generated local benchmark reports
+/load-test/results/*
+!/load-test/results/.gitkeep

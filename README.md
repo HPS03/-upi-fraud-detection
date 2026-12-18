@@ -2,6 +2,33 @@
 
 This project simulates UPI payments and flags suspicious transactions for analyst review. It uses synthetic data and does not connect to a live payment network.
 
+## Run the local stack
+
+From the repository root, use Python 3.11 or newer and Docker Compose. Run `python scripts/init_env.py` once to create a local `.env` with generated secrets. If you already have one, compare it with `.env.example`. Keep the database password unchanged when reusing an existing database.
+
+For a disposable local demo, set `SPRING_PROFILES_ACTIVE=demo` in `.env` before the first start. This seeds the [demo accounts](fraud-detector/src/main/resources/db/demo/V3__seed_analyst_users.sql). The default profile does not create users.
+
+```bash
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+```
+
+Open the [analyst dashboard](http://localhost:3000), [Prometheus targets](http://localhost:9090/targets) or [Grafana dashboard](http://localhost:3001/d/upi-fraud/upi-fraud-detection). Grafana uses the admin credentials from `.env`. Kafka topic initialization exits after creating the topics. To stop the stack and keep the data, run `docker compose down`.
+
+### Measure performance locally
+
+Use the demo profile with default ports. Install the Python dependencies in a virtual environment. Stop the background simulator before testing so its traffic does not inflate the measurement. Wait for any queued transactions to finish processing.
+
+```bash
+python -m pip install -r load-test/requirements.txt
+docker compose stop txn-simulator
+python load-test/run_load_test.py --tps 1000 --duration 120
+docker compose start txn-simulator
+```
+
+The requested rate is a target. The script records observed throughput, latency and available Kafka lag metrics under `load-test/results/`. The throughput interval includes a five-second drain period. Each run replaces local reports for the same target rate.
+
 ## Processing flow
 
 1. A Python simulator publishes transactions to Kafka.
