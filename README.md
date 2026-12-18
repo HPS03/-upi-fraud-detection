@@ -1,12 +1,22 @@
 # Real-Time UPI Fraud Detection
 
-This project simulates UPI payments and flags suspicious transactions for analyst review. It uses synthetic data and does not connect to a live payment network.
+Investigate suspicious UPI-style payments as they arrive. The detector combines seven configurable rules with an Isolation Forest model. Analysts can inspect the reasons behind each alert, trace related payments and record a decision. All payments are simulated. The project has no connection to a live payment network.
+
+[Quick start](#run-the-local-stack) · [Dashboard gallery](docs/screenshots.md) · [API guide](docs/api.md) · [Benchmark results](docs/benchmarks.md) · [Development](docs/development.md)
+
+![Analyst queue with a selected alert, risk factors and payment history](docs/screenshots/alerts-dark.png)
 
 ## Run the local stack
 
-From the repository root, use Python 3.11 or newer and Docker Compose. Run `python scripts/init_env.py` once to create a local `.env` with generated secrets. If you already have one, compare it with `.env.example`. Keep the database password unchanged when reusing an existing database.
+Install Git, Python 3.11 or newer and Docker with Compose. Start Docker Desktop if you use Windows. The containers provide Java, Node.js and the database services.
 
-For a disposable local demo, set `SPRING_PROFILES_ACTIVE=demo` in `.env` before the first start. This seeds the [demo accounts](fraud-detector/src/main/resources/db/demo/V3__seed_analyst_users.sql). The default profile does not create users.
+```bash
+git clone https://github.com/HPS03/-upi-fraud-detection.git upi-fraud-detection
+cd upi-fraud-detection
+python scripts/init_env.py
+```
+
+For a local demo, edit the generated `.env` and set `SPRING_PROFILES_ACTIVE=demo` before the first launch. Keep the generated secrets private. If you already have an environment file, compare it with [.env.example](.env.example) and keep the password for any existing database.
 
 ```bash
 docker compose config --quiet
@@ -14,7 +24,59 @@ docker compose up -d --build
 docker compose ps
 ```
 
-Open the [analyst dashboard](http://localhost:3000), [Prometheus targets](http://localhost:9090/targets) or [Grafana dashboard](http://localhost:3001/d/upi-fraud/upi-fraud-detection). Grafana uses the admin credentials from `.env`. Kafka topic initialization exits after creating the topics. To stop the stack and keep the data, run `docker compose down`.
+The first build trains the model. The Kafka initialization container should exit successfully after creating the topics. Open the [dashboard](http://localhost:3000) once the detector is healthy.
+
+| Local demo account | Password | Access |
+| --- | --- | --- |
+| analyst | analyst123 | Review alerts, explore the payment network and record decisions |
+| admin | admin123 | All analyst actions plus rule configuration |
+
+Use these accounts only on a disposable local database. The default profile creates no users. Disabling the demo profile does not delete previously seeded accounts.
+
+**First investigation** — Open **Alerts**, select a high-risk payment and compare the triggered rules with the payer's history. Open **Mule network** to inspect related accounts. Mark the alert as fraud, safe or escalated to update the review queue.
+
+For monitoring, open [Grafana](http://localhost:3001/d/upi-fraud/upi-fraud-detection) with the Grafana credentials from `.env` or inspect [Prometheus targets](http://localhost:9090/targets). Run `docker compose logs --tail=100 fraud-detector` if the dashboard cannot connect. Stop the stack with `docker compose down` to retain the data volumes.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  S["Python simulator"] --> K["Kafka · upi-transactions"]
+  K --> D["Spring Boot detector"]
+  D <--> R["Redis sliding windows"]
+  D <--> M["FastAPI · Isolation Forest"]
+  D --> P["PostgreSQL · payments and alerts"]
+  D --> A["Kafka · fraud-alerts"]
+  D -->|STOMP| U["React dashboard"]
+  U -->|REST| D
+```
+
+| Component | Responsibility |
+| --- | --- |
+| [Simulator](txn-simulator/) | Generates normal activity and labelled fraud scenarios, keyed by payer |
+| [Detector](fraud-detector/) | Java 21 and Spring Boot process Kafka batches, update Redis windows and persist results through PostgreSQL |
+| [Model](ml-service/) | FastAPI scores batches and estimates which features contributed most to an anomaly |
+| [Dashboard](analyst-dashboard/) | React and TypeScript display alerts, analyst actions and role-based controls |
+| [Monitoring](infra/) | Prometheus collects service metrics for a 15-panel Grafana dashboard |
+
+### How an alert is scored
+
+The detector adds the weights of matching rules to the model contribution, rounds the sum and caps it at 100. By default, a score of 40 raises an alert. The model contributes up to 40 points once a payer has three previous payments. If the model is unavailable, rules continue to operate.
+
+For example, a sixth payment within 60 seconds triggers the default velocity rule. Its 45 points alone cross the alert threshold. Other rules check for large payments on new devices, impossible travel, multiple senders paying one account, overnight spikes, repeated amounts just below a limit and excessive collect requests.
+
+See the [default settings](fraud-detector/src/main/resources/db/migration/V2__seed_rule_config.sql) and [scoring code](fraud-detector/src/main/java/com/upifraud/detector/scoring/RiskScorer.java).
+
+## Historical simulation results
+
+| Measurement | Recorded result |
+| --- | ---: |
+| Detector throughput at a target of 1,000 transactions/s | 959.7 transactions/s |
+| WebSocket alert latency, median / 99th percentile | 155.1 ms / 347.0 ms |
+| Transaction precision / recall | 87.50% / 46.81% |
+| Incident groups with at least one alert | 213 of 228 (93.4%) |
+
+The load test and detection evaluation used separate simulation runs. One alert can identify a burst even when earlier payments were missed. See [methodology and raw reports](docs/benchmarks.md) for the denominators, limitations and reproduction steps.
 
 ### Measure performance locally
 
@@ -28,97 +90,3 @@ docker compose start txn-simulator
 ```
 
 The requested rate is a target. The script records observed throughput, latency and available Kafka lag metrics under `load-test/results/`. The throughput interval includes a five-second drain period. Each run replaces local reports for the same target rate.
-
-## Processing flow
-
-1. A Python simulator publishes transactions to Kafka.
-2. A Spring Boot service checks recent activity in Redis and applies fraud rules.
-3. A FastAPI service scores unusual behaviour using an Isolation Forest model.
-4. The detector stores alerts in PostgreSQL and publishes them to Kafka and the WebSocket topic `/topic/alerts`. The React dashboard receives live alerts and status updates over WebSocket.
-
-## Try the transaction simulator
-
-The [Python simulator](txn-simulator/) generates synthetic payments with seven labelled fraud scenarios. Run these commands from the repository root to print five transactions without starting Kafka.
-
-```bash
-cd txn-simulator
-python -m pip install -r requirements-dev.txt
-python -m simulator.main --dry-run --max-txns 5
-python -m pytest -q
-```
-
-## Start the detector
-
-The [Spring Boot service](fraud-detector/) uses Java 21, Maven and PostgreSQL. Create an empty database named `upifraud` owned by a local role named `upifraud`. Set `POSTGRES_PASSWORD` in your shell to that role's password. You can override the defaults with `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB` and `POSTGRES_USER`.
-
-Start Kafka and Redis as described below. Set `JWT_SECRET` to a randomly generated secret of at least 32 bytes. The application has no default signing key. To run with rules alone, set `ML_ENABLED=false`. Otherwise start the FastAPI service first.
-
-For an isolated local demo, set `SPRING_PROFILES_ACTIVE=demo` before starting the detector against a disposable database. This loads the [demo accounts](fraud-detector/src/main/resources/db/demo/V3__seed_analyst_users.sql). Use a separate database for any other environment. Turning off the profile does not remove accounts already created.
-
-From the repository root, run the following commands.
-
-```bash
-cd fraud-detector
-mvn spring-boot:run
-```
-
-Flyway creates six tables and loads seven fraud rule configurations. Hibernate validates the schema at startup. Check `GET /actuator/health` on port 8080. Run `mvn test` for unit tests or `mvn verify` with Docker running for the Testcontainers integration suite.
-
-## Kafka and Redis setup
-
-For local development, start Kafka and Redis alongside PostgreSQL. The detector defaults to Kafka on `localhost:29092` and Redis on `localhost:6379`. Override these with `KAFKA_BOOTSTRAP_SERVERS`, `REDIS_HOST` and `REDIS_PORT`. Set `CREATE_TOPICS=true` before starting the service to create the transaction, alert and dead-letter topics on a local broker.
-
-The Redis window store tracks payment frequency, distinct payers, collect requests and repeated amounts near a limit. A Lua script checks transaction IDs so retries do not inflate counts. The Kafka listener consumes batches from `upi-transactions`. It sends invalid records to `upi-transactions.DLT` and publishes new alerts to `fraud-alerts`.
-
-## Analyst API
-
-Send a JSON object containing `username` and `password` to `POST /api/auth/login`. Use the returned JWT as a bearer token for subsequent requests.
-
-| Request | Purpose |
-| --- | --- |
-| `GET /api/alerts` | Browse alerts |
-| `GET /api/alerts/{id}` | Inspect an alert and its reasons |
-| `POST /api/alerts/{id}/action` | Record an analyst decision |
-| `GET /api/stats/overview` | Review transaction and alert counts |
-| `GET /api/admin/rules` | Inspect rule settings as an administrator |
-
-## Fraud rules
-
-The [rule engine](fraud-detector/src/main/java/com/upifraud/detector/rules/) evaluates all enabled rules and returns each match with its reason. It checks for rapid payments, large payments from new devices, impossible travel, many senders paying one account, unusual overnight spending, repeated amounts just below a limit and excessive collect requests.
-
-The detector refreshes its settings from PostgreSQL every 15 seconds by default. Each evaluation uses one snapshot of the settings. If one rule throws an exception, the engine logs the failure and continues checking the others.
-
-Run `mvn test` from `fraud-detector/` to check the seven rules, rule engine and money calculations without starting Kafka, Redis or PostgreSQL.
-
-## Try anomaly scoring
-
-The [FastAPI service](ml-service/) trains an Isolation Forest on normal simulated payments. It scores individual transactions at `POST /score` and batches at `POST /score/batch`. Higher scores indicate more unusual behaviour. The score is not a probability of fraud.
-
-From the repository root, build and run the service locally with Docker. The build trains the model, so it can take a few minutes.
-
-```bash
-docker build -f ml-service/Dockerfile -t upi-ml .
-docker run --rm -p 127.0.0.1:8000:8000 upi-ml
-```
-
-Check [model readiness](http://localhost:8000/health) for `model_loaded: true`, then try a request in the [interactive API docs](http://localhost:8000/docs). The detector calls the batch scoring endpoint at `ML_SERVICE_URL` (default `http://localhost:8000`) and falls back to rules if scoring is unavailable.
-
-## Run the analyst dashboard
-
-Start the detector first. From the repository root, open a second terminal and run these commands with Node.js 22 or later.
-
-```bash
-cd analyst-dashboard
-npm ci
-npm run dev
-```
-
-Open [the dashboard](http://localhost:5173) and sign in with an analyst or administrator account. For an isolated local demo, use the demo profile and account instructions above. Vite forwards `/api` and `/ws` to `http://localhost:8080`. Set `VITE_BACKEND` before starting Vite if the detector runs elsewhere.
-
-Use **Alerts** to filter the queue, inspect the reasons for a flag and record a decision. **Overview** shows trends, **Mule network** explores payment connections, and **Evaluation** compares detections with simulation labels. Administrators can also edit thresholds and weights under **Rules**.
-
-Run `npm run build` in `analyst-dashboard/` to type-check the app and generate production assets in `dist/`.
-
-## Local data and credentials
-
-Keep credentials in a local `.env` file and datasets under `data/`. Do not commit either to this public repository.

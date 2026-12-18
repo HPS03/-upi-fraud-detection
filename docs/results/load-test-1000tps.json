@@ -1,0 +1,29 @@
+{
+  "target_tps": 1000.0,
+  "seed": 596257,
+  "duration_s": 120.0,
+  "detector_processed": 120000,
+  "detector_tps": 959.7,
+  "alerts_received": 507,
+  "alerts_by_level": {
+    "MEDIUM": 460,
+    "CRITICAL": 9,
+    "HIGH": 38
+  },
+  "alert_latency_ms": {
+    "samples": 507,
+    "p50": 155.1,
+    "p95": 270.1,
+    "p99": 347.0,
+    "max": 422.3,
+    "mean": 162.1
+  },
+  "all_txn_scored_latency_ms": {
+    "p50": 144.1,
+    "p99": 350.5
+  },
+  "consumer_lag_at_end": 0.0,
+  "simulator_summary": [
+    "[txn-simulator] done: sent=120000, labelled=1098, scenarios={'COLLECT_SPAM': 52, 'IMPOSSIBLE_TRAVEL': 59, 'ROUND_AMOUNT_PATTERN': 53, 'MULE_FAN_IN': 42, 'VELOCITY': 54, 'HIGH_AMOUNT_NEW_DEVICE': 60, 'ODD_HOUR_SPIKE': 3}"
+  ]
+}

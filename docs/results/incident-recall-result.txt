@@ -1,0 +1,11 @@
+        scenario        | incidents | caught | incident_recall_pct
+------------------------+-----------+--------+---------------------
+ ALL                    |       228 |    213 |                93.4
+ COLLECT_SPAM           |        33 |     30 |                90.9
+ HIGH_AMOUNT_NEW_DEVICE |        44 |     44 |               100.0
+ IMPOSSIBLE_TRAVEL      |        24 |     24 |               100.0
+ MULE_FAN_IN            |        32 |     27 |                84.4
+ ODD_HOUR_SPIKE         |        37 |     36 |                97.3
+ ROUND_AMOUNT_PATTERN   |        41 |     35 |                85.4
+ VELOCITY               |        17 |     17 |               100.0
+(8 rows)
