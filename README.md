@@ -7,7 +7,7 @@ This project simulates UPI payments and flags suspicious transactions for analys
 1. A Python simulator publishes transactions to Kafka.
 2. A Spring Boot service checks recent activity in Redis and applies fraud rules.
 3. A FastAPI service scores unusual behaviour using an Isolation Forest model.
-4. The detector stores alerts in PostgreSQL and publishes them to Kafka and the WebSocket topic `/topic/alerts`. The React dashboard is planned for the next stage.
+4. The detector stores alerts in PostgreSQL and publishes them to Kafka and the WebSocket topic `/topic/alerts`. The React dashboard receives live alerts and status updates over WebSocket.
 
 ## Try the transaction simulator
 
@@ -75,6 +75,22 @@ docker run --rm -p 127.0.0.1:8000:8000 upi-ml
 ```
 
 Check [model readiness](http://localhost:8000/health) for `model_loaded: true`, then try a request in the [interactive API docs](http://localhost:8000/docs). The detector calls the batch scoring endpoint at `ML_SERVICE_URL` (default `http://localhost:8000`) and falls back to rules if scoring is unavailable.
+
+## Run the analyst dashboard
+
+Start the detector first. From the repository root, open a second terminal and run these commands with Node.js 22 or later.
+
+```bash
+cd analyst-dashboard
+npm ci
+npm run dev
+```
+
+Open [the dashboard](http://localhost:5173) and sign in with an analyst or administrator account. For an isolated local demo, use the demo profile and account instructions above. Vite forwards `/api` and `/ws` to `http://localhost:8080`. Set `VITE_BACKEND` before starting Vite if the detector runs elsewhere.
+
+Use **Alerts** to filter the queue, inspect the reasons for a flag and record a decision. **Overview** shows trends, **Mule network** explores payment connections, and **Evaluation** compares detections with simulation labels. Administrators can also edit thresholds and weights under **Rules**.
+
+Run `npm run build` in `analyst-dashboard/` to type-check the app and generate production assets in `dist/`.
 
 ## Local data and credentials
 
